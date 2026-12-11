@@ -24,8 +24,8 @@ export async function GET(request) {
     }
 
     if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      const dayStart = new Date(`${date}T00:00:00.000Z`);
-      const dayEnd = new Date(`${date}T23:59:59.999Z`);
+      const dayStart = new Date(`${date}T00:00:00.000Z`).toISOString();
+      const dayEnd = new Date(`${date}T23:59:59.999Z`).toISOString();
       filter.timeSlot = { $gte: dayStart, $lte: dayEnd };
     }
 

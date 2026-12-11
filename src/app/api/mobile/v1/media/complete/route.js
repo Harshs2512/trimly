@@ -50,12 +50,14 @@ export async function POST(request) {
     const { objectKey, purpose } = validation.data;
     const isPrivate = purpose === "id_document";
 
-    // Path traversal check
-    if (objectKey.includes("..") || objectKey.startsWith("/")) {
+    // Path traversal & ownership check
+    const userId = auth.session.user.id;
+    const expectedPrefix = isPrivate ? `private/id_documents/${userId}/` : `public/${purpose}/${userId}/`;
+    if (objectKey.includes("..") || objectKey.startsWith("/") || !objectKey.startsWith(expectedPrefix)) {
       return mobileError({
         code: "INVALID_PATH",
-        message: "Invalid object key.",
-        status: 400,
+        message: "Invalid or unauthorized object key.",
+        status: 403,
         requestId,
       });
     }
@@ -70,7 +72,7 @@ export async function POST(request) {
       });
     }
 
-    const publicUrl = isPrivate ? null : `${storage.cdnUrl}/${objectKey}`;
+    const publicUrl = isPrivate ? null : storage.getPublicUrl(objectKey);
 
     return mobileSuccess(
       {

@@ -91,6 +91,7 @@ export async function POST(request) {
       contentType,
       maxSize: fileSize,
       isPrivate,
+      userId,
     });
 
     return mobileSuccess(uploadConfig, { status: 201, requestId });

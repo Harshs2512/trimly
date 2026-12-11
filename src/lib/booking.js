@@ -254,8 +254,8 @@ export async function expirePendingBookings(db, scope = {}) {
 export function allowedTransitionsForActor(actor, currentStatus) {
   const table = {
     customer: {
-      pending: ["cancelled"],
-      confirmed: ["cancelled"],
+      pending: ["cancelled", "pending"],
+      confirmed: ["cancelled", "pending"],
       declined: ["pending"],
       cancelled: ["pending"],
       expired: ["pending"],
@@ -455,6 +455,19 @@ export async function updateBookingStatus(db, { bookingId, user, status, cancelR
       status: 400,
       code: "RESCHEDULE_TIME_REQUIRED",
       error: "A new time slot is required when rescheduling.",
+    };
+  }
+  if (
+    actor === "customer" &&
+    status === "pending" &&
+    ["pending", "confirmed"].includes(existing.status) &&
+    scheduledStart <= now
+  ) {
+    return {
+      ok: false,
+      status: 409,
+      code: "RESCHEDULE_AFTER_START",
+      error: "An active appointment cannot be rescheduled after its scheduled start time.",
     };
   }
 

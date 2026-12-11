@@ -5,8 +5,10 @@ import { ObjectId } from "mongodb";
 import { getDb } from "../src/lib/mongodb.js";
 import { ensureIndexes } from "../src/lib/indexes.js";
 import { normalizePhone, sendPhoneOtp, verifyPhoneOtpAndLogin } from "../src/lib/phoneAuth.js";
-import { bookingUpdateSchema, profileUpdateSchema, changePasswordSchema } from "../src/lib/validations.js";
-import { verifyAccessToken } from "../src/lib/mobileAuth.js";
+import { bookingUpdateSchema, profileUpdateSchema, changePasswordSchema, barberUpdateSchema } from "../src/lib/validations.js";
+import { verifyAccessToken, getMobileSession } from "../src/lib/mobileAuth.js";
+import { canTransition } from "../src/lib/booking.js";
+import { adaptIncomingBarberPayload } from "../src/lib/barbers.js";
 
 test("Phone OTP: normalization, generation, and rate limits", async () => {
   await ensureIndexes();
@@ -161,8 +163,50 @@ test("Phone OTP: 3-tier fallback chain (Fast2SMS -> Twilio -> Email -> Dev)", as
   assert.ok(otpRes.deliveryMethod);
   assert.ok(otpRes.developmentCode || otpRes.smsDelivered || otpRes.emailDelivered);
 
+  // Verify getMobileSession authorizes phone-verified user even when emailVerified is false
+  const { createMobileSession } = await import("../src/lib/mobileAuth.js");
+  const phoneUser = await db.collection("users").findOne({ phone: normalizePhone(testPhone) });
+  assert.ok(phoneUser);
+  await db.collection("users").updateOne(
+    { _id: phoneUser._id },
+    { $set: { phoneVerified: true, emailVerified: false } }
+  );
+  const directSession = await createMobileSession(db, {
+    userId: phoneUser._id.toString(),
+    deviceId: "device-phone-session-check",
+    platform: "android",
+    sessionVersion: phoneUser.sessionVersion || 0,
+    role: "user",
+  });
+  const phoneSession = await getMobileSession(
+    new Request("http://localhost/api/mobile/v1/bookings", {
+      headers: { authorization: `Bearer ${directSession.accessToken}` },
+    })
+  );
+  assert.ok(phoneSession.session, "Phone-OTP verified users must be authorized by getMobileSession");
+
+  await db.collection("mobile_sessions").deleteMany({ userId: phoneUser._id.toString() });
+  await db.collection("users").deleteOne({ _id: phoneUser._id });
+
   const { default: clientPromise } = await import("../src/lib/mongodb.js");
   const client = await clientPromise;
   await client.close();
+});
+
+test("Contract fixes: customer reschedule transition and mobile barber profile normalization", () => {
+  assert.equal(canTransition("customer", "confirmed", "pending"), true);
+  assert.equal(canTransition("customer", "pending", "pending"), true);
+  const adapted = adaptIncomingBarberPayload({
+    bio: "Neighborhood studio",
+    city: "Indore",
+    services: [{ name: "Haircut", price: 300, durationMinutes: 30 }],
+    workPhotos: ["https://example.com/photo.jpg"],
+  });
+  const parsed = barberUpdateSchema.safeParse(adapted);
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.data.description, "Neighborhood studio");
+  assert.equal(parsed.data.city, "Indore");
+  assert.equal(parsed.data.services[0].duration, 30);
+  assert.equal(parsed.data.workPhotos[0].url, "https://example.com/photo.jpg");
 });
 

@@ -697,13 +697,13 @@ export default function AdminClient({
                     <span className="text-muted-foreground flex items-center gap-2">
                       <Activity className="w-4 h-4 text-primary" /> Audit Events (24h)
                     </span>
-                    <span className="font-mono font-bold">{analytics?.security?.auditLogs24h ?? 24}</span>
+                    <span className="font-mono font-bold">{analytics?.security?.auditLogs24h ?? 0}</span>
                   </div>
                   <div className="flex justify-between items-center text-sm py-1.5">
                     <span className="text-muted-foreground flex items-center gap-2">
                       <KeyRound className="w-4 h-4 text-primary" /> Web Admin 2FA
                     </span>
-                    <span className="font-bold text-green-500">ENFORCED</span>
+                    <span className="font-bold text-green-500">ENFORCED (Creds)</span>
                   </div>
                 </div>
               </div>
@@ -724,15 +724,17 @@ export default function AdminClient({
                   </div>
                   <div className="flex justify-between items-center text-sm py-1.5 border-b border-border/40">
                     <span className="text-muted-foreground">New Registrations (7d)</span>
-                    <span className="font-mono font-bold">{analytics?.customers?.new7d ?? 12}</span>
+                    <span className="font-mono font-bold">{analytics?.customers?.new7d ?? 0}</span>
                   </div>
                   <div className="flex justify-between items-center text-sm py-1.5 border-b border-border/40">
                     <span className="text-muted-foreground">New Appointments (24h)</span>
-                    <span className="font-mono font-bold">{analytics?.bookings?.new24h ?? totals.bookings24h ?? 8}</span>
+                    <span className="font-mono font-bold">{analytics?.bookings?.new24h ?? totals.bookings24h ?? 0}</span>
                   </div>
                   <div className="flex justify-between items-center text-sm py-1.5">
-                    <span className="text-muted-foreground">Customer Retention Rate</span>
-                    <span className="font-bold text-primary">94.8%</span>
+                    <span className="text-muted-foreground">Booking Completion Rate</span>
+                    <span className="font-bold text-primary">
+                      {analytics?.summary?.completionRate !== undefined ? `${analytics.summary.completionRate}%` : "—"}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -757,11 +759,11 @@ export default function AdminClient({
                   </div>
                   <div className="flex justify-between items-center text-sm py-1.5 border-b border-border/40">
                     <span className="text-muted-foreground">Active Styling Chairs</span>
-                    <span className="font-mono font-bold">{analytics?.barbers?.totalChairs ?? totals.barbers * 3}</span>
+                    <span className="font-mono font-bold">{analytics?.barbers?.totalChairs ?? "—"}</span>
                   </div>
                   <div className="flex justify-between items-center text-sm py-1.5">
                     <span className="text-muted-foreground">Professional Staff</span>
-                    <span className="font-mono font-bold">{analytics?.barbers?.totalStaff ?? totals.barbers * 2}</span>
+                    <span className="font-mono font-bold">{analytics?.barbers?.totalStaff ?? "—"}</span>
                   </div>
                 </div>
               </div>
@@ -1607,7 +1609,7 @@ export default function AdminClient({
 
       {/* MODAL 1: Edit User Profile & Location Dialog */}
       <Dialog open={!!editingUser} onOpenChange={(open) => !open && setEditingUser(null)}>
-        <DialogContent className="max-w-lg rounded-3xl border">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold flex items-center gap-2">
               <MapPin className="w-5 h-5 text-primary" /> Manage User &amp; Location
@@ -1771,7 +1773,7 @@ export default function AdminClient({
 
       {/* MODAL 3: Assist Booking Override Dialog with Quick Preset Notes */}
       <Dialog open={!!assistedBooking} onOpenChange={(open) => !open && setAssistedBooking(null)}>
-        <DialogContent className="max-w-lg rounded-3xl border">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold flex items-center gap-2">
               <CalendarCheck className="w-5 h-5 text-primary" /> Assist Appointment #{assistedBooking?._id.slice(-6)}
@@ -1799,6 +1801,7 @@ export default function AdminClient({
                   <option value="pending">Pending</option>
                   <option value="confirmed">Confirmed</option>
                   <option value="completed">Completed</option>
+                  <option value="no_show">No Show</option>
                   <option value="cancelled">Cancelled</option>
                   <option value="declined">Declined</option>
                 </select>

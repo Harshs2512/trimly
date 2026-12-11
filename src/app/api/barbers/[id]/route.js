@@ -6,6 +6,7 @@ import { barberUpdateSchema } from "@/lib/validations";
 import { calculateBarberWaitingTime } from "@/lib/waitingTime";
 import { safeInternalError, rejectCrossSiteRequest } from "@/lib/api";
 import { cancelActiveBookingsForBarber } from "@/lib/accountLifecycle";
+import { applyBarberLocationAndSecurity } from "@/lib/barbers";
 
 function normalizeServices(services = []) {
   const names = new Set();
@@ -66,7 +67,12 @@ export async function PUT(request, { params }) {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const update = { ...validation.data, updatedAt: new Date() };
+    const { update, shouldUnsetVerifiedAt, reverificationTriggered } = await applyBarberLocationAndSecurity(db, {
+      existing,
+      update: { ...validation.data, updatedAt: new Date() },
+      actorRole: session.user.role,
+      actorId: session.user.id,
+    });
     if (update.services) {
       try {
         update.services = normalizeServices(update.services);
@@ -74,8 +80,12 @@ export async function PUT(request, { params }) {
         return Response.json({ error: "Service names must be unique." }, { status: 400 });
       }
     }
-    await db.collection("barbers").updateOne({ _id: existing._id }, { $set: update });
-    return Response.json({ ok: true, message: "Barber updated" });
+    const updateOp = { $set: update };
+    if (shouldUnsetVerifiedAt) {
+      updateOp.$unset = { verifiedAt: "" };
+    }
+    await db.collection("barbers").updateOne({ _id: existing._id }, updateOp);
+    return Response.json({ ok: true, message: "Barber updated", reverificationTriggered });
   } catch (error) {
     return safeInternalError(error, "barber-update");
   }

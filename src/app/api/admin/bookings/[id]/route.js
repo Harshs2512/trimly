@@ -4,7 +4,7 @@ import { getSessionWithRole } from "@/lib/authz";
 import { writeAuditLog } from "@/lib/audit";
 import { createNotification } from "@/lib/notifications";
 import { updateBarberWaitingTime } from "@/lib/waitingTime";
-import { resolveBarber, canTransition, getReservationKeys } from "@/lib/booking";
+import { resolveBarber, canonicalBarberId, canTransition, getReservationKeys, hasBookingConflict } from "@/lib/booking";
 import { safeInternalError, rejectCrossSiteRequest } from "@/lib/api";
 
 export async function PUT(request, { params }) {
@@ -55,16 +55,46 @@ export async function PUT(request, { params }) {
       }
       const duration = existing.duration || 30;
       const newEnd = new Date(newStart.getTime() + duration * 60000);
-      updateDoc.timeSlot = newStart;
-      updateDoc.endTime = newEnd;
+      if (barber) {
+        const conflict = await hasBookingConflict(db, {
+          barber,
+          userId: existing.userId,
+          start: newStart,
+          end: newEnd,
+          excludeBookingId: id,
+        });
+        if (conflict.conflict) {
+          return Response.json(
+            {
+              error:
+                conflict.type === "user"
+                  ? "Customer already has another booking at that time."
+                  : "This time slot conflicts with an existing barber appointment.",
+            },
+            { status: 409 }
+          );
+        }
+      }
+      updateDoc.timeSlot = newStart.toISOString();
+      updateDoc.endTime = newEnd.toISOString();
       updateDoc.reservationKeys = getReservationKeys(newStart, newEnd);
     }
 
-    await bookings.updateOne({ _id: bookingId }, { $set: updateDoc });
+    const effectiveStatus = updateDoc.status || existing.status;
+    const unsetDoc = {};
+    if (["completed", "no_show", "cancelled", "declined", "expired"].includes(effectiveStatus)) {
+      unsetDoc.reservationKeys = "";
+      delete updateDoc.reservationKeys;
+    }
+
+    const updateOp = { $set: updateDoc };
+    if (Object.keys(unsetDoc).length > 0) updateOp.$unset = unsetDoc;
+
+    await bookings.updateOne({ _id: bookingId }, updateOp);
     const updated = await bookings.findOne({ _id: bookingId });
 
     if (barber) {
-      await updateBarberWaitingTime(db, barber);
+      await updateBarberWaitingTime(db, canonicalBarberId(barber));
     }
 
     // Send notifications to customer & barber
@@ -111,6 +141,9 @@ export async function PUT(request, { params }) {
 
     return Response.json({ ok: true, booking: updated });
   } catch (error) {
+    if (error?.code === 11000) {
+      return Response.json({ error: "This time slot conflicts with an existing appointment." }, { status: 409 });
+    }
     return safeInternalError(error, "admin-booking-assist");
   }
 }

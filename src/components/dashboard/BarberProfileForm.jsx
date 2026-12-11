@@ -178,6 +178,9 @@ export default function BarberProfileForm({ initialData }) {
     defaultValues: {
       shopName: initialData?.shopName || "",
       address: initialData?.address || "",
+      city: initialData?.city || "",
+      area: initialData?.area || "",
+      phone: initialData?.phone || "",
       description: initialData?.description || "",
       services: initialData?.services || [],
       workingHours: initialData?.workingHours || { open: "09:00", close: "17:00" },
@@ -203,6 +206,9 @@ export default function BarberProfileForm({ initialData }) {
       form.reset({
         shopName: initialData.shopName || "",
         address: initialData.address || "",
+        city: initialData.city || "",
+        area: initialData.area || "",
+        phone: initialData.phone || "",
         description: initialData.description || "",
         services: initialData.services || [],
         workingHours: initialData.workingHours || { open: "09:00", close: "17:00" },
@@ -365,7 +371,49 @@ export default function BarberProfileForm({ initialData }) {
                     <FormItem>
                       <FormLabel>Full Address</FormLabel>
                       <FormControl>
-                        <Input placeholder="Shop No., Street, Landmark, City" {...field} />
+                        <Input placeholder="Shop No., Street, Landmark" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <FormField
+                  control={form.control}
+                  name="city"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>City / Metro</FormLabel>
+                      <FormControl>
+                        <Input placeholder="e.g. Indore, Mumbai, Bengaluru" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="area"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Locality / Area</FormLabel>
+                      <FormControl>
+                        <Input placeholder="e.g. Vijay Nagar, Bandra West" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="phone"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Shop Contact Phone</FormLabel>
+                      <FormControl>
+                        <Input placeholder="e.g. +919876543210" {...field} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>

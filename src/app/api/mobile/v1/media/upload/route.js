@@ -4,6 +4,7 @@ import {
   scanForMalware,
   storage,
 } from "@/lib/storage";
+import { getMobileSession } from "@/lib/mobileAuth";
 import { getRequestId, mobileError, mobileSuccess } from "@/lib/mobileResponse";
 
 export async function PUT(request) {
@@ -19,11 +20,54 @@ async function handleUpload(request) {
   try {
     const { searchParams } = new URL(request.url);
     const key = searchParams.get("key");
-    if (!key) {
+    const token = searchParams.get("token");
+    if (!key || key.includes("..") || key.startsWith("/")) {
       return mobileError({
         code: "VALIDATION_ERROR",
-        message: "Missing object key.",
+        message: "Missing or invalid object key.",
         status: 400,
+        requestId,
+      });
+    }
+
+    const tokenVerification = storage.verifyUploadToken({ key, token });
+    if (!tokenVerification.valid) {
+      return mobileError({
+        code: "UNAUTHORIZED_UPLOAD",
+        message: tokenVerification.reason || "Invalid or expired upload token.",
+        status: 401,
+        requestId,
+      });
+    }
+
+    const { userId: tokenUserId, contentType: expectedContentType, maxSize } = tokenVerification.data;
+
+    // Enforce key ownership and optional caller session check
+    if (request.headers.get("authorization")?.startsWith("Bearer ")) {
+      const auth = await getMobileSession(request);
+      if (!auth.session) {
+        return mobileError({
+          code: auth.error.code,
+          message: auth.error.message,
+          status: auth.error.status,
+          requestId,
+        });
+      }
+      if (tokenUserId && String(auth.session.user.id) !== String(tokenUserId)) {
+        return mobileError({
+          code: "FORBIDDEN",
+          message: "You are not authorized to upload to this key.",
+          status: 403,
+          requestId,
+        });
+      }
+    }
+
+    if (tokenUserId && !key.includes(`/${tokenUserId}/`)) {
+      return mobileError({
+        code: "FORBIDDEN",
+        message: "Object key does not match owner scope.",
+        status: 403,
         requestId,
       });
     }
@@ -38,21 +82,22 @@ async function handleUpload(request) {
       });
     }
 
-    if (rawBuffer.length > 5 * 1024 * 1024) {
+    const effectiveMaxSize = Math.min(Number(maxSize) || 5 * 1024 * 1024, 5 * 1024 * 1024);
+    if (rawBuffer.length > effectiveMaxSize) {
       return mobileError({
         code: "FILE_TOO_LARGE",
-        message: "File exceeds 5 MB limit.",
+        message: "File exceeds allowed upload size limit.",
         status: 400,
         requestId,
       });
     }
 
-    // 1. Magic byte sniffing
+    // 1. Magic byte sniffing & content-type match against signed URL
     const mimeType = sniffImageMimeType(rawBuffer);
-    if (!mimeType) {
+    if (!mimeType || (expectedContentType && mimeType !== expectedContentType)) {
       return mobileError({
         code: "INVALID_MIME_TYPE",
-        message: "File is not a valid image (JPEG, PNG, or WebP).",
+        message: "File does not match expected image format (JPEG, PNG, or WebP).",
         status: 400,
         requestId,
       });

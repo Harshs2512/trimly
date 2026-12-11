@@ -100,19 +100,48 @@ async function handleUpdate(request) {
       });
     }
 
-    // Protect against mass-assignment
+    // Protect against mass-assignment and avoid wiping omitted fields
     const updateDoc = {
-      name: validation.data.name,
       updatedAt: new Date(),
     };
-    if (validation.data.phone !== undefined) {
-      updateDoc.phone = validation.data.phone;
+    if (validation.data.name !== undefined) {
+      updateDoc.name = validation.data.name;
     }
 
     const db = await getDb();
-    const query = ObjectId.isValid(auth.session.user.id)
-      ? { _id: new ObjectId(auth.session.user.id), active: { $ne: false } }
-      : { _id: auth.session.user.id, active: { $ne: false } };
+    const userIdStr = auth.session.user.id;
+    const query = ObjectId.isValid(userIdStr)
+      ? { _id: new ObjectId(userIdStr), active: { $ne: false } }
+      : { _id: userIdStr, active: { $ne: false } };
+
+    if (validation.data.phone !== undefined) {
+      const trimmedPhone = validation.data.phone.trim();
+      if (!trimmedPhone) {
+        updateDoc.phone = null;
+        updateDoc.phoneVerified = false;
+      } else {
+        const { normalizePhone } = await import("@/lib/phoneAuth");
+        const normalizedPhone = normalizePhone(trimmedPhone);
+        const existingPhoneOwner = await db.collection("users").findOne({
+          phone: normalizedPhone,
+          _id: { $ne: ObjectId.isValid(userIdStr) ? new ObjectId(userIdStr) : userIdStr },
+          active: { $ne: false },
+        });
+        if (existingPhoneOwner) {
+          return mobileError({
+            code: "PHONE_ALREADY_IN_USE",
+            message: "This phone number is already linked to another account.",
+            status: 409,
+            requestId,
+          });
+        }
+        const current = await db.collection("users").findOne(query, { projection: { phone: 1 } });
+        updateDoc.phone = normalizedPhone;
+        if (current?.phone !== normalizedPhone) {
+          updateDoc.phoneVerified = false;
+        }
+      }
+    }
 
     const updateRes = await db.collection("users").updateOne(query, { $set: updateDoc });
     if (!updateRes.matchedCount) {

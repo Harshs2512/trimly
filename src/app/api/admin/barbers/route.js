@@ -1,6 +1,7 @@
 import { getDb } from "@/lib/mongodb";
 import { getSessionWithRole } from "@/lib/authz";
 import { escapeRegex, parsePagination, safeInternalError } from "@/lib/api";
+import { decryptField } from "@/lib/storage";
 
 export async function GET(request) {
   try {
@@ -36,7 +37,10 @@ export async function GET(request) {
     ]);
 
     return Response.json({
-      barbers,
+      barbers: barbers.map((b) => ({
+        ...b,
+        idNumber: b.idNumber ? (() => { try { return decryptField(b.idNumber); } catch { return ""; } })() : "",
+      })),
       pagination: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
       counts: {
         all: pendingCount + verifiedCount + rejectedCount,

@@ -3,6 +3,7 @@ import { getActiveSession } from "@/lib/authz";
 import { getDb } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { resolveCityCoordinates } from "@/lib/geo";
+import { decryptField } from "@/lib/storage";
 import AdminClient from "./AdminClient";
 
 const PAGE_SIZE = 20;
@@ -91,7 +92,7 @@ export default async function AdminPage() {
       updatedAt: u.updatedAt?.toISOString?.() || u.updatedAt,
       city: u.city || "",
       address: u.address || "",
-      coordinates: coords || [77.209, 28.6139],
+      coordinates: Array.isArray(coords) && coords.length === 2 ? coords : null,
     };
   });
 
@@ -100,14 +101,23 @@ export default async function AdminPage() {
     if (!coords || !Array.isArray(coords) || coords.length !== 2) {
       coords = resolveCityCoordinates(b.city || b.address);
     }
+    let decryptedId = "";
+    if (b.idNumber) {
+      try {
+        decryptedId = decryptField(b.idNumber);
+      } catch {
+        decryptedId = "";
+      }
+    }
     return {
       ...b,
       _id: b._id.toString(),
       createdAt: b.createdAt?.toISOString?.() || b.createdAt,
       updatedAt: b.updatedAt?.toISOString?.() || b.updatedAt,
-      city: b.city || "Delhi NCR",
+      city: b.city || "",
       address: b.address || "Address pending",
-      coordinates: coords || [77.209, 28.6139],
+      idNumber: decryptedId,
+      coordinates: Array.isArray(coords) && coords.length === 2 ? coords : null,
     };
   });
 

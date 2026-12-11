@@ -71,7 +71,7 @@ export const verifyOtpSchema = z.object({
   appVersion: z.string().trim().max(20).optional(),
 });
 
-export const workPhotoSchema = z.object({
+const workPhotoObjectSchema = z.object({
   id: z.string().max(100).optional(),
   url: z.string().max(3_000_000, "Image data exceeds size limit"),
   caption: z.string().trim().max(100).optional().default(""),
@@ -79,9 +79,22 @@ export const workPhotoSchema = z.object({
   createdAt: z.string().optional(),
 });
 
+export const workPhotoSchema = z.union([
+  workPhotoObjectSchema,
+  z.string().trim().min(1).max(3_000_000).transform((url) => ({
+    url,
+    caption: "",
+    category: "Haircut",
+  })),
+]);
+
 export const barberSchema = z.object({
   shopName: z.string().trim().min(2, "Shop name must be at least 2 characters").max(120),
   address: z.string().trim().min(5, "Address must be at least 5 characters").max(300),
+  city: z.string().trim().max(100).optional(),
+  area: z.string().trim().max(150).optional(),
+  phone: z.string().trim().max(20).optional(),
+  coordinates: z.array(z.number()).length(2).optional(),
   description: z.string().trim().max(1000).optional().default(""),
   services: z.array(serviceSchema).max(100).optional().default([]),
   workingHours: workingHoursSchema.optional().default({ open: "09:00", close: "17:00" }),
@@ -116,6 +129,7 @@ export const bookingCreateSchema = z.object({
 export const bookingUpdateSchema = z.object({
   status: z.enum(["pending", "confirmed", "completed", "cancelled", "declined", "no_show"]).optional(),
   cancelReason: z.string().trim().max(500).optional(),
+  reason: z.string().trim().max(500).optional(),
   timeSlot: z.string().datetime({ offset: true }, "Invalid date/time format").optional(),
 }).refine((data) => data.status !== undefined || data.timeSlot !== undefined, {
   message: "Either status or timeSlot must be provided",

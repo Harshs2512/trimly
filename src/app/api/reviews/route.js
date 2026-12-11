@@ -2,7 +2,7 @@ import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongodb";
 import { getActiveSession } from "@/lib/authz";
 import { reviewCreateSchema } from "@/lib/validations";
-import { parsePagination, safeInternalError, rejectCrossSiteRequest } from "@/lib/api";
+import { escapeRegex, parsePagination, safeInternalError, rejectCrossSiteRequest } from "@/lib/api";
 import { ensureIndexes } from "@/lib/indexes";
 import { recalculateBarberRating } from "@/lib/reviews";
 
@@ -58,7 +58,7 @@ export async function GET(request) {
     }
 
     if (search) {
-      const searchRegex = { $regex: search, $options: "i" };
+      const searchRegex = { $regex: escapeRegex(search), $options: "i" };
       const searchConditions = [
         { serviceName: searchRegex },
         { comment: searchRegex },

@@ -23,7 +23,8 @@ test("Media Pipeline & Sensitive Data Protection Suite", async (t) => {
 
     // Tampered ciphertext fails
     const tamperedParts = [...parts];
-    tamperedParts[4] = "00" + tamperedParts[4].slice(2);
+    const flipPrefix = parts[4].startsWith("ff") ? "00" : "ff";
+    tamperedParts[4] = flipPrefix + tamperedParts[4].slice(2);
     const tampered = tamperedParts.join(":");
     assert.throws(() => decryptField(tampered), "Tampered encrypted string must throw on decryption");
   });
@@ -118,5 +119,23 @@ test("Media Pipeline & Sensitive Data Protection Suite", async (t) => {
     assert.equal(complete.success, true);
     // Business logic check for path traversal
     assert.ok(complete.data.objectKey.includes(".."));
+  });
+
+  await t.test("6. Signed Upload Tokens Bind Object Key and Tampering Fails", async () => {
+    const key = "public/work_photo/user-123/photo-1.jpg";
+    const uploadCfg = await storage.getUploadUrl({
+      key,
+      contentType: "image/jpeg",
+      maxSize: 2 * 1024 * 1024,
+      isPrivate: false,
+      userId: "user-123",
+    });
+    const url = new URL(`http://localhost${uploadCfg.uploadUrl}`);
+    const token = url.searchParams.get("token");
+    assert.ok(token);
+
+    assert.equal(storage.verifyUploadToken({ key, token }).valid, true);
+    assert.equal(storage.verifyUploadToken({ key: "public/work_photo/other-user/photo-1.jpg", token }).valid, false);
+    assert.equal(storage.verifyUploadToken({ key, token: token.slice(0, -4) + "ffff" }).valid, false);
   });
 });

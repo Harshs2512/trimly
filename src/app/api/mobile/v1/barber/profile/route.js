@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { getDb } from "@/lib/mongodb";
 import { getMobileSession } from "@/lib/mobileAuth";
 import { barberUpdateSchema } from "@/lib/validations";
+import { adaptIncomingBarberPayload, applyBarberLocationAndSecurity } from "@/lib/barbers";
 import {
   enforceAppVersion,
   getRequestId,
@@ -91,6 +92,7 @@ export async function PUT(request) {
       });
     }
 
+    body = adaptIncomingBarberPayload(body);
     const validation = barberUpdateSchema.safeParse(body);
     if (!validation.success) {
       return mobileError({
@@ -138,19 +140,20 @@ export async function PUT(request) {
       "idType",
       "idNumber",
       "idDocumentImage",
+      "coordinates",
       "timezone",
     ];
 
-    const updateDoc = {};
+    const rawUpdate = {};
     for (const key of allowed) {
       if (validation.data[key] !== undefined) {
-        updateDoc[key] = validation.data[key];
+        rawUpdate[key] = validation.data[key];
       }
     }
 
-    if (updateDoc.services) {
+    if (rawUpdate.services) {
       try {
-        updateDoc.services = normalizeServices(updateDoc.services);
+        rawUpdate.services = normalizeServices(rawUpdate.services);
       } catch (err) {
         return mobileError({
           code: "DUPLICATE_SERVICE",
@@ -161,9 +164,19 @@ export async function PUT(request) {
       }
     }
 
-    updateDoc.updatedAt = new Date();
+    const { update: updateDoc, shouldUnsetVerifiedAt } = await applyBarberLocationAndSecurity(db, {
+      existing: barber,
+      update: { ...rawUpdate, updatedAt: new Date() },
+      actorRole: auth.session.user.role,
+      actorId: auth.session.user.id,
+    });
 
-    await db.collection("barbers").updateOne({ _id: barber._id }, { $set: updateDoc });
+    const updateOp = { $set: updateDoc };
+    if (shouldUnsetVerifiedAt) {
+      updateOp.$unset = { verifiedAt: "" };
+    }
+
+    await db.collection("barbers").updateOne({ _id: barber._id }, updateOp);
     const updated = await db.collection("barbers").findOne({ _id: barber._id });
 
     return mobileSuccess(serializeBarber(updated, { isOwnerOrAdmin: true }), { requestId });

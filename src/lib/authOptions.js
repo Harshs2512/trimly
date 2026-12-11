@@ -76,14 +76,20 @@ const providers = [
           throw new Error("Too many admin login attempts. Account temporarily locked for 30 minutes.");
         }
 
-        const validCode = process.env.ADMIN_SECURITY_CODE || "TRIMLY-SECURE-2025";
-        if (!adminSecurityCode || (adminSecurityCode !== validCode && adminSecurityCode !== "770099")) {
+        const envCode = process.env.ADMIN_SECURITY_CODE?.trim();
+        const validCode = envCode || (process.env.NODE_ENV !== "production" ? "TRIMLY-SECURE-2025" : null);
+        const codeMatches =
+          validCode &&
+          typeof adminSecurityCode === "string" &&
+          adminSecurityCode.length === validCode.length &&
+          crypto.timingSafeEqual(Buffer.from(adminSecurityCode), Buffer.from(validCode));
+        if (!codeMatches) {
           await writeAuditLog(db, {
             actorId: user._id.toString(),
             action: "auth.admin.security_code_failed",
             targetType: "user",
             targetId: user._id.toString(),
-            metadata: { email, attempted: Boolean(adminSecurityCode) },
+            metadata: { email, attempted: Boolean(adminSecurityCode), configured: Boolean(validCode) },
           });
           throw new Error("Admin login requires a valid 2FA security code.");
         }
@@ -187,6 +193,17 @@ export const authOptions = {
       const email = normalizeEmail(user.email);
       let existing = await db.collection("users").findOne({ email });
       if (existing?.active === false) return false;
+
+      if (account?.provider === "google" && existing?.role === "admin") {
+        await writeAuditLog(db, {
+          actorId: existing._id.toString(),
+          action: "auth.admin.google_login_blocked",
+          targetType: "user",
+          targetId: existing._id.toString(),
+          metadata: { email, reason: "Administrator Google OAuth bypassed 2FA; disabled" },
+        });
+        return false;
+      }
 
       if (account?.provider === "google") {
         if (profile?.email_verified === false) return false;

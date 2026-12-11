@@ -1,7 +1,7 @@
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongodb";
 import { getSessionWithRole } from "@/lib/authz";
-import { safeInternalError } from "@/lib/api";
+import { rejectCrossSiteRequest, safeInternalError } from "@/lib/api";
 import { calculateReadingTime, slugifyPost } from "@/lib/blog";
 import { writeAuditLog } from "@/lib/audit";
 
@@ -31,6 +31,8 @@ export async function GET(request, { params }) {
 
 export async function PUT(request, { params }) {
   try {
+    const originError = rejectCrossSiteRequest(request);
+    if (originError) return originError;
     const { session, error } = await getSessionWithRole(["admin"]);
     if (error) return error;
 
@@ -85,10 +87,11 @@ export async function PUT(request, { params }) {
 
     await db.collection("posts").updateOne({ _id: new ObjectId(id) }, { $set: updates });
 
-    await writeAuditLog({
+    await writeAuditLog(db, {
       action: "UPDATE_BLOG_POST",
       actorId: session.user?.id || session.user?._id,
       actorRole: "admin",
+      targetType: "post",
       targetId: id,
       metadata: updates,
     });
@@ -105,6 +108,8 @@ export async function PUT(request, { params }) {
 
 export async function DELETE(request, { params }) {
   try {
+    const originError = rejectCrossSiteRequest(request);
+    if (originError) return originError;
     const { session, error } = await getSessionWithRole(["admin"]);
     if (error) return error;
 
@@ -119,10 +124,11 @@ export async function DELETE(request, { params }) {
       return Response.json({ error: "Post not found" }, { status: 404 });
     }
 
-    await writeAuditLog({
+    await writeAuditLog(db, {
       action: "DELETE_BLOG_POST",
       actorId: session.user?.id || session.user?._id,
       actorRole: "admin",
+      targetType: "post",
       targetId: id,
     });
 

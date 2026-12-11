@@ -89,7 +89,9 @@ export async function sendPhoneOtp(db, { phone, email, ip }) {
     { upsert: true }
   );
 
-  console.log(`[PHONE-OTP] OTP for ${normalizedPhone}: ${otp}`);
+  if (process.env.NODE_ENV !== "production") {
+    console.info(`[PHONE-OTP] OTP generated for phone ending in ${normalizedPhone.slice(-4)}`);
+  }
 
   // Find existing user in database to determine fallback email if not passed directly
   const existingUser = await db.collection("users").findOne({
@@ -304,6 +306,18 @@ export async function verifyPhoneOtpAndLogin(db, { phone, code, name, email, dev
 
   let isNewUser = false;
   if (!user) {
+    if (validEmail) {
+      const existingEmailOwner = await db.collection("users").findOne({ email: validEmail }, { projection: { _id: 1 } });
+      if (existingEmailOwner) {
+        return {
+          ok: false,
+          status: 409,
+          code: "EMAIL_ALREADY_EXISTS",
+          error: "This email address is already linked to another account. Please sign in with email or omit it.",
+        };
+      }
+    }
+
     // Auto-create customer account seamlessly!
     isNewUser = true;
     const displayName = (name || "").trim() || "Customer";
@@ -312,6 +326,7 @@ export async function verifyPhoneOtpAndLogin(db, { phone, code, name, email, dev
       phone: normalizedPhone,
       phoneVerified: true,
       email: validEmail || `${normalizedPhone.replace("+", "")}@phone.trimly.local`,
+      emailVerified: false,
       role: "user",
       active: true,
       createdAt: now,
@@ -330,10 +345,23 @@ export async function verifyPhoneOtpAndLogin(db, { phone, code, name, email, dev
       metadata: { phone: normalizedPhone, email: user.email, ip, deviceId },
     });
   } else {
-    // Existing user: mark phoneVerified and update email if provided and previously placeholder
+    // Existing user: mark phoneVerified and safely attach email only if unowned
     const updateFields = { phoneVerified: true, updatedAt: now };
     if (validEmail && (!user.email || user.email.endsWith("@phone.trimly.local"))) {
+      const existingEmailOwner = await db.collection("users").findOne(
+        { email: validEmail, _id: { $ne: user._id } },
+        { projection: { _id: 1 } }
+      );
+      if (existingEmailOwner) {
+        return {
+          ok: false,
+          status: 409,
+          code: "EMAIL_ALREADY_EXISTS",
+          error: "This email address is already linked to another account.",
+        };
+      }
       updateFields.email = validEmail;
+      updateFields.emailVerified = false;
       user.email = validEmail;
     }
     await db.collection("users").updateOne({ _id: user._id }, { $set: updateFields });

@@ -328,15 +328,23 @@ export async function rotateMobileSession(db, { refreshToken, deviceId = null, i
  * Authenticates a mobile Bearer request.
  * Mirrors getSessionWithRole but enforces Bearer tokens and rejects browser cookies.
  */
+function buildSessionError({ code, message, status }) {
+  const response = Response.json({ error: { code, message } }, { status });
+  response.code = code;
+  response.message = message;
+  return response;
+}
+
 export async function getMobileSession(request, allowedRoles = []) {
   const authHeader = request.headers.get("authorization") || "";
   if (!authHeader.startsWith("Bearer ")) {
     return {
       session: null,
-      error: Response.json(
-        { error: { code: "UNAUTHENTICATED", message: "Bearer token required in Authorization header." } },
-        { status: 401 }
-      ),
+      error: buildSessionError({
+        code: "UNAUTHENTICATED",
+        message: "Bearer token required in Authorization header.",
+        status: 401,
+      }),
     };
   }
 
@@ -347,15 +355,11 @@ export async function getMobileSession(request, allowedRoles = []) {
     const isExpired = verification.expired === true;
     return {
       session: null,
-      error: Response.json(
-        {
-          error: {
-            code: isExpired ? "TOKEN_EXPIRED" : "UNAUTHENTICATED",
-            message: verification.error || "Invalid or expired access token.",
-          },
-        },
-        { status: 401 }
-      ),
+      error: buildSessionError({
+        code: isExpired ? "TOKEN_EXPIRED" : "UNAUTHENTICATED",
+        message: verification.error || "Invalid or expired access token.",
+        status: 401,
+      }),
     };
   }
 
@@ -370,13 +374,14 @@ export async function getMobileSession(request, allowedRoles = []) {
       : { _id: userId };
     const user = await db.collection("users").findOne(userQuery);
 
-    if (!user || user.active === false || user.emailVerified === false) {
+    if (!user || user.active === false || (user.emailVerified === false && user.phoneVerified !== true)) {
       return {
         session: null,
-        error: Response.json(
-          { error: { code: "ACCOUNT_INACTIVE", message: "User account is disabled or unverified." } },
-          { status: 401 }
-        ),
+        error: buildSessionError({
+          code: "ACCOUNT_INACTIVE",
+          message: "User account is disabled or unverified.",
+          status: 401,
+        }),
       };
     }
 
@@ -385,10 +390,11 @@ export async function getMobileSession(request, allowedRoles = []) {
     if (currentVersion !== Number(tokenSessionVersion)) {
       return {
         session: null,
-        error: Response.json(
-          { error: { code: "TOKEN_REVOKED", message: "Session invalidated due to password change or security update." } },
-          { status: 401 }
-        ),
+        error: buildSessionError({
+          code: "TOKEN_REVOKED",
+          message: "Session invalidated due to password change or security update.",
+          status: 401,
+        }),
       };
     }
 
@@ -401,10 +407,11 @@ export async function getMobileSession(request, allowedRoles = []) {
     if (!mobileSession || mobileSession.isRevoked) {
       return {
         session: null,
-        error: Response.json(
-          { error: { code: "SESSION_TERMINATED", message: "This mobile session has been logged out or revoked." } },
-          { status: 401 }
-        ),
+        error: buildSessionError({
+          code: "SESSION_TERMINATED",
+          message: "This mobile session has been logged out or revoked.",
+          status: 401,
+        }),
       };
     }
 
@@ -413,24 +420,21 @@ export async function getMobileSession(request, allowedRoles = []) {
     if (role === "admin") {
       return {
         session: null,
-        error: Response.json(
-          {
-            error: {
-              code: "ADMIN_LOGIN_FORBIDDEN",
-              message: "Administrator accounts cannot sign in via the mobile application. Please use the Web Admin Portal.",
-            },
-          },
-          { status: 403 }
-        ),
+        error: buildSessionError({
+          code: "ADMIN_LOGIN_FORBIDDEN",
+          message: "Administrator accounts cannot sign in via the mobile application. Please use the Web Admin Portal.",
+          status: 403,
+        }),
       };
     }
     if (allowedRoles.length > 0 && !allowedRoles.includes(role)) {
       return {
         session: null,
-        error: Response.json(
-          { error: { code: "FORBIDDEN", message: `Access forbidden for role: ${role}` } },
-          { status: 403 }
-        ),
+        error: buildSessionError({
+          code: "FORBIDDEN",
+          message: `Access forbidden for role: ${role}`,
+          status: 403,
+        }),
       };
     }
 
@@ -453,10 +457,11 @@ export async function getMobileSession(request, allowedRoles = []) {
     console.error("[mobile-auth] Session resolution failed closed:", error);
     return {
       session: null,
-      error: Response.json(
-        { error: { code: "INTERNAL_ERROR", message: "Authentication service temporarily unavailable." } },
-        { status: 500 }
-      ),
+      error: buildSessionError({
+        code: "INTERNAL_ERROR",
+        message: "Authentication service temporarily unavailable.",
+        status: 500,
+      }),
     };
   }
 }

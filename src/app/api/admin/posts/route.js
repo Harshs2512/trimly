@@ -1,6 +1,6 @@
 import { getDb } from "@/lib/mongodb";
 import { getSessionWithRole } from "@/lib/authz";
-import { escapeRegex, parsePagination, safeInternalError } from "@/lib/api";
+import { escapeRegex, parsePagination, rejectCrossSiteRequest, safeInternalError } from "@/lib/api";
 import { calculateReadingTime, slugifyPost } from "@/lib/blog";
 import { writeAuditLog } from "@/lib/audit";
 
@@ -49,6 +49,8 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
+    const originError = rejectCrossSiteRequest(request);
+    if (originError) return originError;
     const { session, error } = await getSessionWithRole(["admin"]);
     if (error) return error;
 
@@ -97,10 +99,11 @@ export async function POST(request) {
 
     const res = await db.collection("posts").insertOne(newPost);
 
-    await writeAuditLog({
+    await writeAuditLog(db, {
       action: "CREATE_BLOG_POST",
       actorId: session.user?.id || session.user?._id,
       actorRole: "admin",
+      targetType: "post",
       targetId: res.insertedId.toString(),
       metadata: { slug, title, status },
     });

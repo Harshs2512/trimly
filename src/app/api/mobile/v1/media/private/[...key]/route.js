@@ -1,5 +1,5 @@
 import { storage } from "@/lib/storage";
-import { getMobileSession } from "@/lib/mobileAuth";
+import { getSessionWithRole } from "@/lib/authz";
 import { getDb } from "@/lib/mongodb";
 import { writeAuditLog } from "@/lib/audit";
 import { getRequestId, mobileError } from "@/lib/mobileResponse";
@@ -32,12 +32,12 @@ export async function GET(request, { params }) {
       isAuthorized = storage.verifySignedDownloadUrl({ key, expires: exp, signature: sig });
     }
 
-    // 2. Or verify via admin session
+    // 2. Or verify via Web Admin session (mobile blocks admins by policy)
     if (!isAuthorized) {
-      const auth = await getMobileSession(request, ["admin"]);
-      if (auth.session) {
+      const adminAuth = await getSessionWithRole(["admin"]);
+      if (adminAuth.session?.user?.id) {
         isAuthorized = true;
-        actorId = auth.session.user.id;
+        actorId = adminAuth.session.user.id;
       }
     }
 

@@ -59,6 +59,15 @@ const METRO_PRESETS = [
   { name: "Kolkata", coords: [22.5726, 88.3639], zoom: 12 },
 ];
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber, onEditUser }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -72,34 +81,36 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
   const [isMapReady, setIsMapReady] = useState(false);
   const [leafletLib, setLeafletLib] = useState(null);
 
-  // Normalizes latitude and longitude
+  // Normalizes latitude and longitude; returns null if entity has no known coordinates or city
   function extractLatLng(entity, index = 0) {
     let lat = null;
     let lng = null;
 
     if (Array.isArray(entity.coordinates) && entity.coordinates.length === 2) {
-      lng = entity.coordinates[0];
-      lat = entity.coordinates[1];
-    } else if (entity.location?.coordinates && Array.isArray(entity.location.coordinates)) {
-      lng = entity.location.coordinates[0];
-      lat = entity.location.coordinates[1];
+      lng = Number(entity.coordinates[0]);
+      lat = Number(entity.coordinates[1]);
+    } else if (entity.location?.coordinates && Array.isArray(entity.location.coordinates) && entity.location.coordinates.length === 2) {
+      lng = Number(entity.location.coordinates[0]);
+      lat = Number(entity.location.coordinates[1]);
     } else {
       const fallback = resolveCityCoordinates(entity.city || entity.address);
       if (fallback) {
-        lng = fallback[0];
-        lat = fallback[1];
+        lng = Number(fallback[0]);
+        lat = Number(fallback[1]);
       }
     }
 
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-      lat = 28.6139;
-      lng = 77.209;
+      return null;
     }
 
-    // Small micro-scatter for distinct pins in the exact same city center
-    const scatterLat = (Math.sin(index * 3.7) * 0.015);
-    const scatterLng = (Math.cos(index * 3.7) * 0.015);
-
+    // Small micro-scatter only when resolved to a shared city centroid
+    const hasExactGps = Boolean(entity.location?.coordinates?.length === 2);
+    if (hasExactGps) {
+      return [lat, lng];
+    }
+    const scatterLat = Math.sin(index * 3.7) * 0.008;
+    const scatterLng = Math.cos(index * 3.7) * 0.008;
     return [lat + scatterLat, lng + scatterLng];
   }
 
@@ -213,7 +224,9 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
 
     // 1. Render Barbershop Markers
     filteredBarbers.forEach((barber, idx) => {
-      const [lat, lng] = extractLatLng(barber, idx);
+      const coords = extractLatLng(barber, idx);
+      if (!coords) return;
+      const [lat, lng] = coords;
       const isPending = barber.verificationStatus === "pending";
 
       const barberIcon = L.divIcon({
@@ -232,17 +245,18 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
       });
 
       const marker = L.marker([lat, lng], { icon: barberIcon });
+      const barberId = escapeHtml(barber.id || barber._id);
 
       const popupHtml = `
         <div style="font-family: inherit; font-size: 13px; color: #111827; min-width: 220px; padding: 2px;">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
-            <strong style="font-size: 14px; color: #0F172A;">${barber.shopName}</strong>
+            <strong style="font-size: 14px; color: #0F172A;">${escapeHtml(barber.shopName)}</strong>
             <span style="font-size: 10px; font-weight: bold; text-transform: uppercase; padding: 2px 7px; border-radius: 12px; background: ${isPending ? '#fef3c7' : '#dcfce7'}; color: ${isPending ? '#b45309' : '#15803d'};">
-              ${barber.verificationStatus || 'pending'}
+              ${escapeHtml(barber.verificationStatus || 'pending')}
             </span>
           </div>
           <div style="font-size: 12px; color: #64748B; margin-bottom: 4px;">
-            📍 ${barber.address || barber.city || 'Address pending'}
+            📍 ${escapeHtml(barber.address || barber.city || 'Address pending')}
           </div>
           <div style="font-size: 11px; color: #475569; margin-bottom: 8px;">
             👥 ${barber.staffCount ?? 1} staff • 🪑 ${barber.chairsCount ?? 1} chairs
@@ -250,7 +264,7 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
           <div style="font-size: 10px; color: #94A3B8; margin-bottom: 8px;">
             GPS: ${lat.toFixed(4)}, ${lng.toFixed(4)}
           </div>
-          <button id="inspect-barber-${barber.id || barber._id}" style="width: 100%; padding: 6px 10px; font-size: 12px; font-weight: 600; background: #178584; color: #ffffff; border: none; border-radius: 8px; cursor: pointer;">
+          <button id="inspect-barber-${barberId}" style="width: 100%; padding: 6px 10px; font-size: 12px; font-weight: 600; background: #178584; color: #ffffff; border: none; border-radius: 8px; cursor: pointer;">
             Review Shop Profile &rarr;
           </button>
         </div>
@@ -275,7 +289,9 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
 
     // 2. Render Customer Markers
     filteredUsers.forEach((user, idx) => {
-      const [lat, lng] = extractLatLng(user, idx + 50);
+      const coords = extractLatLng(user, idx + 50);
+      if (!coords) return;
+      const [lat, lng] = coords;
 
       const userIcon = L.divIcon({
         className: "custom-user-pin",
@@ -292,6 +308,7 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
       });
 
       const marker = L.marker([lat, lng], { icon: userIcon });
+      const userId = escapeHtml(user.id || user._id);
 
       const joinedDate = user.createdAt
         ? new Date(user.createdAt).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })
@@ -300,21 +317,21 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
       const popupHtml = `
         <div style="font-family: inherit; font-size: 13px; color: #111827; min-width: 210px; padding: 2px;">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
-            <strong style="font-size: 14px; color: #0F172A;">${user.name}</strong>
+            <strong style="font-size: 14px; color: #0F172A;">${escapeHtml(user.name)}</strong>
             <span style="font-size: 10px; font-weight: bold; text-transform: uppercase; padding: 2px 7px; border-radius: 12px; background: #dbeafe; color: #1e40af;">
-              ${user.role || 'customer'}
+              ${escapeHtml(user.role || 'customer')}
             </span>
           </div>
           <div style="font-size: 12px; color: #64748B; margin-bottom: 4px;">
-            📍 ${user.city || user.address || 'Delhi NCR'}
+            📍 ${escapeHtml(user.city || user.address || 'Location not set')}
           </div>
           <div style="font-size: 11px; color: #475569; margin-bottom: 4px;">
-            📅 Joined: ${joinedDate}
+            📅 Joined: ${escapeHtml(joinedDate)}
           </div>
           <div style="font-size: 10px; color: #94A3B8; margin-bottom: 8px;">
             GPS: ${lat.toFixed(4)}, ${lng.toFixed(4)}
           </div>
-          <button id="edit-user-${user.id || user._id}" style="width: 100%; padding: 6px 10px; font-size: 12px; font-weight: 600; background: #2563eb; color: #ffffff; border: none; border-radius: 8px; cursor: pointer;">
+          <button id="edit-user-${userId}" style="width: 100%; padding: 6px 10px; font-size: 12px; font-weight: 600; background: #2563eb; color: #ffffff; border: none; border-radius: 8px; cursor: pointer;">
             Manage User &amp; Location &rarr;
           </button>
         </div>
@@ -347,7 +364,12 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
   // FlyTo a specific entity from list
   function locateEntityOnMap(entity, index) {
     if (!mapInstanceRef.current) return;
-    const [lat, lng] = extractLatLng(entity, index);
+    const coords = extractLatLng(entity, index);
+    if (!coords) {
+      setSelectedEntity({ ...entity, lat: null, lng: null });
+      return;
+    }
+    const [lat, lng] = coords;
     mapInstanceRef.current.flyTo([lat, lng], 14, { duration: 1.2 });
     setSelectedEntity({ ...entity, lat, lng });
   }
@@ -506,7 +528,7 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
                     <span>{b.shopName}</span>
                   </div>
                   <div className="text-[11px] text-muted-foreground truncate">
-                    📍 {b.address || b.city || "Delhi NCR"}
+                    📍 {b.address || b.city || "Location not set"}
                   </div>
                   <div className="text-[10px] text-muted-foreground">
                     Status: <span className="capitalize font-semibold text-foreground">{b.verificationStatus || "pending"}</span>
@@ -539,7 +561,7 @@ export default function AdminGeoMap({ barbers = [], users = [], onInspectBarber,
                     <span>{u.name}</span>
                   </div>
                   <div className="text-[11px] text-muted-foreground truncate">
-                    📍 {u.city || u.address || "Delhi NCR"}
+                    📍 {u.city || u.address || "Location not set"}
                   </div>
                   <div className="text-[10px] text-muted-foreground">
                     Joined: {u.createdAt ? new Date(u.createdAt).toLocaleDateString([], { month: "short", day: "numeric" }) : "Recent"}

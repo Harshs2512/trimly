@@ -104,7 +104,15 @@ export async function deleteUserAccount(db, { userId, confirmPassword = null }) 
   }
 
   // 2. Re-authentication check if user has a password
-  if (user.password && confirmPassword) {
+  if (user.password) {
+    if (!confirmPassword || typeof confirmPassword !== "string") {
+      return {
+        ok: false,
+        status: 401,
+        code: "INVALID_CREDENTIALS",
+        error: "Password verification is required.",
+      };
+    }
     const isPasswordValid = await bcrypt.compare(confirmPassword, user.password);
     if (!isPasswordValid) {
       return {

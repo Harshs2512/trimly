@@ -63,13 +63,13 @@ export async function GET() {
         type: "barber",
         shopName: b.shopName || "Unnamed Barber",
         address: b.address || "Address pending",
-        city: b.city || "Delhi NCR",
+        city: b.city || "",
         verificationStatus: b.verificationStatus || "pending",
         staffCount: b.staffCount ?? 1,
         chairsCount: b.chairsCount ?? 1,
         phone: b.phone || "",
         createdAt: b.createdAt?.toISOString?.() || b.createdAt,
-        coordinates: coords || [77.209, 28.6139],
+        coordinates: Array.isArray(coords) && coords.length === 2 ? coords : null,
       };
     });
 
@@ -87,10 +87,10 @@ export async function GET() {
         phone: u.phone || "",
         role: u.role || "user",
         active: u.active !== false,
-        city: u.city || "Delhi NCR",
+        city: u.city || "",
         address: u.address || "",
         createdAt: u.createdAt?.toISOString?.() || u.createdAt,
-        coordinates: coords || [77.209, 28.6139],
+        coordinates: Array.isArray(coords) && coords.length === 2 ? coords : null,
       };
     });
 

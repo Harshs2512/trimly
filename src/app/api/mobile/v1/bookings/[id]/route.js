@@ -137,7 +137,7 @@ async function handleUpdate(request, params) {
       bookingId: id,
       user: auth.session.user,
       status: validation.data.status || (validation.data.timeSlot ? "pending" : undefined),
-      cancelReason: validation.data.cancelReason,
+      cancelReason: validation.data.cancelReason || validation.data.reason,
       timeSlot: validation.data.timeSlot,
     });
 

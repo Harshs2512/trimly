@@ -131,18 +131,36 @@ export async function scanForMalware(buffer) {
 export class StorageService {
   constructor() {
     this.bucket = process.env.S3_BUCKET || "trimly-media";
-    this.cdnUrl = (process.env.CDN_URL || "https://media.trimly.app").replace(/\/$/, "");
+    this.configuredCdnUrl = process.env.CDN_URL?.trim() ? process.env.CDN_URL.trim().replace(/\/$/, "") : null;
+    this.cdnUrl = this.configuredCdnUrl || "https://media.trimly.app";
+  }
+
+  getPublicUrl(key) {
+    if (this.configuredCdnUrl) {
+      return `${this.configuredCdnUrl}/${key}`;
+    }
+    const safePath = String(key)
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/");
+    return `/api/mobile/v1/media/public/${safePath}`;
   }
 
   /**
-   * Generates a pre-signed or direct upload URL.
+   * Generates a pre-signed HMAC-authenticated direct upload URL.
    */
-  async getUploadUrl({ key, contentType, maxSize = 5 * 1024 * 1024, isPrivate = false }) {
+  async getUploadUrl({ key, contentType, maxSize = 5 * 1024 * 1024, isPrivate = false, userId = null }) {
     const uploadId = crypto.randomUUID();
-    const token = crypto.randomBytes(32).toString("hex");
+    const exp = Math.floor(Date.now() / 1000) + 900; // 15 minutes
+    const payload = Buffer.from(
+      JSON.stringify({ key, userId, contentType, maxSize, isPrivate, exp, uploadId }),
+      "utf8"
+    ).toString("base64url");
+    const sig = crypto.createHmac("sha256", getFieldEncryptionKey()).update(payload).digest("hex");
+    const token = `${payload}.${sig}`;
 
     return {
-      uploadUrl: `/api/mobile/v1/media/upload?key=${encodeURIComponent(key)}&token=${token}`,
+      uploadUrl: `/api/mobile/v1/media/upload?key=${encodeURIComponent(key)}&token=${encodeURIComponent(token)}`,
       objectKey: key,
       maxSizeBytes: maxSize,
       contentType,
@@ -152,28 +170,110 @@ export class StorageService {
   }
 
   /**
-   * Saves uploaded object.
+   * Verifies a signed upload token created by getUploadUrl.
+   */
+  verifyUploadToken({ key, token }) {
+    if (!key || !token || typeof token !== "string") return { valid: false, reason: "Missing upload token" };
+    const dotIdx = token.indexOf(".");
+    if (dotIdx <= 0) return { valid: false, reason: "Malformed upload token" };
+
+    const payload = token.slice(0, dotIdx);
+    const sig = token.slice(dotIdx + 1);
+    if (!/^[a-fA-F0-9]{64}$/.test(sig)) return { valid: false, reason: "Invalid upload signature" };
+
+    const expected = crypto.createHmac("sha256", getFieldEncryptionKey()).update(payload).digest("hex");
+    const sigBuf = Buffer.from(sig, "hex");
+    const expBuf = Buffer.from(expected, "hex");
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return { valid: false, reason: "Invalid upload signature" };
+    }
+
+    try {
+      const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+      const now = Math.floor(Date.now() / 1000);
+      if (!data.exp || Number(data.exp) < now) return { valid: false, reason: "Upload URL expired" };
+      if (data.key !== key) return { valid: false, reason: "Key mismatch" };
+      return { valid: true, data };
+    } catch {
+      return { valid: false, reason: "Corrupted upload token" };
+    }
+  }
+
+  /**
+   * Saves uploaded object to persistent MongoDB collection (with in-memory cache fallback).
    */
   async putObject({ key, buffer, contentType, isPrivate = false }) {
-    memoryMediaStore.set(key, {
+    const doc = {
+      key,
       buffer,
       contentType,
-      isPrivate,
+      isPrivate: Boolean(isPrivate),
       size: buffer.length,
       createdAt: new Date(),
-    });
+    };
+    memoryMediaStore.set(key, doc);
 
-    const publicUrl = isPrivate ? null : `${this.cdnUrl}/${key}`;
+    if (process.env.MONGODB_URI) {
+      try {
+        const { getDb } = await import("./mongodb.js");
+        const db = await getDb();
+        await db.collection("media_objects").updateOne(
+          { key },
+          {
+            $set: {
+              key,
+              data: buffer,
+              contentType,
+              isPrivate: Boolean(isPrivate),
+              size: buffer.length,
+              updatedAt: new Date(),
+            },
+            $setOnInsert: { createdAt: new Date() },
+          },
+          { upsert: true }
+        );
+      } catch (err) {
+        console.warn("[storage] Mongo media persist fallback to memory:", err?.message || err);
+      }
+    }
+
+    const publicUrl = isPrivate ? null : this.getPublicUrl(key);
     return { key, publicUrl, size: buffer.length };
   }
 
   /**
-   * Retrieves an object from storage.
+   * Retrieves an object from storage (memory cache -> MongoDB persistent store).
    */
   async getObject({ key }) {
-    const item = memoryMediaStore.get(key);
-    if (!item) return null;
-    return item;
+    const cached = memoryMediaStore.get(key);
+    if (cached) return cached;
+
+    if (process.env.MONGODB_URI) {
+      try {
+        const { getDb } = await import("./mongodb.js");
+        const db = await getDb();
+        const found = await db.collection("media_objects").findOne({ key });
+        if (found) {
+          const rawBuf = Buffer.isBuffer(found.data)
+            ? found.data
+            : found.data?.buffer
+            ? Buffer.from(found.data.buffer)
+            : Buffer.from(found.data || []);
+          const item = {
+            buffer: rawBuf,
+            contentType: found.contentType,
+            isPrivate: Boolean(found.isPrivate),
+            size: found.size || rawBuf.length,
+            createdAt: found.createdAt,
+          };
+          memoryMediaStore.set(key, item);
+          return item;
+        }
+      } catch (err) {
+        console.warn("[storage] Mongo media read fallback:", err?.message || err);
+      }
+    }
+    return null;
   }
 
   /**
@@ -192,13 +292,18 @@ export class StorageService {
    * Verifies private document signature.
    */
   verifySignedDownloadUrl({ key, expires, signature }) {
+    if (!key || !expires || !signature || !/^\d+$/.test(String(expires)) || !/^[a-fA-F0-9]{64}$/.test(String(signature))) {
+      return false;
+    }
     const now = Math.floor(Date.now() / 1000);
     if (parseInt(expires, 10) < now) return false;
 
     const hmac = crypto.createHmac("sha256", getFieldEncryptionKey());
     hmac.update(`${key}:${expires}`);
     const expected = hmac.digest("hex");
-    return crypto.timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"));
+    const sigBuf = Buffer.from(signature, "hex");
+    const expBuf = Buffer.from(expected, "hex");
+    return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
   }
 }
 

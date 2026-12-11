@@ -1,9 +1,11 @@
 import { ObjectId } from "mongodb";
-import { getDb } from "@/lib/mongodb";
-import { escapeRegex } from "@/lib/api";
-import { calculateBarberWaitingTime } from "@/lib/waitingTime";
-import { calculateDistanceKm, resolveCityCoordinates, isValidCoordinate } from "@/lib/geo";
-import { buildCityMongoQuery, getUnifiedCityStats } from "@/lib/cities";
+import { getDb } from "./mongodb.js";
+import { escapeRegex } from "./api.js";
+import { calculateBarberWaitingTime } from "./waitingTime.js";
+import { calculateDistanceKm, resolveCityCoordinates, isValidCoordinate } from "./geo.js";
+import { buildCityMongoQuery, getUnifiedCityStats } from "./cities.js";
+import { encryptField } from "./storage.js";
+import { writeAuditLog } from "./audit.js";
 
 export function slugify(text = "") {
   return text
@@ -183,26 +185,37 @@ export async function getBarberReviewsSummary(barberId) {
   const db = await getDb();
   const idStr = barberId.toString();
 
-  const reviews = await db
-    .collection("reviews")
-    .find({
-      barberId: idStr,
-      status: { $in: ["approved", "active", "published"] },
-      deletedAt: { $exists: false },
-    })
-    .sort({ createdAt: -1 })
-    .limit(20)
-    .toArray();
+  const matchQuery = {
+    barberId: idStr,
+    deletedAt: { $exists: false },
+    $or: [{ status: { $exists: false } }, { status: { $in: ["approved", "active", "published"] } }],
+  };
 
-  if (!reviews.length) {
+  const [aggStats, reviews] = await Promise.all([
+    db
+      .collection("reviews")
+      .aggregate([
+        { $match: matchQuery },
+        { $group: { _id: null, count: { $sum: 1 }, avgRating: { $avg: "$rating" } } },
+      ])
+      .toArray(),
+    db
+      .collection("reviews")
+      .find(matchQuery)
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .toArray(),
+  ]);
+
+  const count = aggStats[0]?.count || 0;
+  if (!count) {
     return { count: 0, rating: 0, reviews: [] };
   }
 
-  const totalRating = reviews.reduce((sum, r) => sum + (r.rating || 5), 0);
-  const avg = Number((totalRating / reviews.length).toFixed(1));
+  const avg = Number((aggStats[0]?.avgRating ?? 5).toFixed(1));
 
   return {
-    count: reviews.length,
+    count,
     rating: avg,
     reviews: reviews.map((r) => ({
       _id: r._id.toString(),
@@ -261,17 +274,98 @@ export const POPULAR_SERVICES = [
     priceRange: "₹150 - ₹350",
     duration: "20-30 mins",
   },
+  {
+    slug: "head-massage",
+    name: "Head Massage & Spa",
+    description: "Relaxing oil champi, acupressure scalp therapy and hot-towel finish.",
+    priceRange: "₹200 - ₹600",
+    duration: "20-30 mins",
+  },
 ];
+
+export function adaptIncomingBarberPayload(rawBody = {}) {
+  const body = { ...rawBody };
+  if (body.bio !== undefined && body.description === undefined) {
+    body.description = body.bio;
+  }
+  if (Array.isArray(body.services)) {
+    body.services = body.services.map((s) => ({
+      ...s,
+      price: s?.price !== undefined ? Number(s.price) : s?.price,
+      duration: s?.duration ?? s?.durationMinutes ?? 30,
+    }));
+  }
+  return body;
+}
+
+export async function applyBarberLocationAndSecurity(db, { existing = null, update = {}, actorRole = "barber", actorId = null }) {
+  const nextUpdate = { ...update };
+  let reverificationTriggered = false;
+  let shouldUnsetVerifiedAt = false;
+
+  if (Array.isArray(nextUpdate.coordinates) && nextUpdate.coordinates.length === 2) {
+    const [lng, lat] = nextUpdate.coordinates.map(Number);
+    if (isValidCoordinate(lng, lat)) {
+      nextUpdate.location = { type: "Point", coordinates: [lng, lat] };
+    }
+    delete nextUpdate.coordinates;
+  } else if (!existing?.location?.coordinates && (nextUpdate.city || nextUpdate.address)) {
+    const inferred = resolveCityCoordinates(nextUpdate.city || nextUpdate.address);
+    if (inferred && isValidCoordinate(inferred[0], inferred[1])) {
+      nextUpdate.location = { type: "Point", coordinates: inferred };
+    }
+  }
+
+  if (nextUpdate.idNumber && typeof nextUpdate.idNumber === "string" && !nextUpdate.idNumber.startsWith("enc:v1:")) {
+    nextUpdate.idNumber = encryptField(nextUpdate.idNumber.trim());
+  }
+
+  if (existing && existing.verificationStatus === "verified" && actorRole !== "admin") {
+    const changedSensitiveFields = [];
+    if (nextUpdate.shopName !== undefined && nextUpdate.shopName.trim() !== (existing.shopName || "").trim()) {
+      changedSensitiveFields.push("shopName");
+    }
+    if (nextUpdate.address !== undefined && nextUpdate.address.trim() !== (existing.address || "").trim()) {
+      changedSensitiveFields.push("address");
+    }
+    if (nextUpdate.idType !== undefined && nextUpdate.idType !== existing.idType) {
+      changedSensitiveFields.push("idType");
+    }
+    if (nextUpdate.idNumber !== undefined && nextUpdate.idNumber !== existing.idNumber) {
+      changedSensitiveFields.push("idNumber");
+    }
+    if (nextUpdate.idDocumentImage !== undefined && nextUpdate.idDocumentImage !== existing.idDocumentImage) {
+      changedSensitiveFields.push("idDocumentImage");
+    }
+
+    if (changedSensitiveFields.length > 0) {
+      nextUpdate.verificationStatus = "pending";
+      reverificationTriggered = true;
+      shouldUnsetVerifiedAt = true;
+      if (db) {
+        await writeAuditLog(db, {
+          actorId: actorId || existing.userId || "system",
+          action: "barber.profile.reverification_triggered",
+          targetType: "barber",
+          targetId: existing._id.toString(),
+          metadata: { changedSensitiveFields },
+        });
+      }
+    }
+  }
+
+  return { update: nextUpdate, reverificationTriggered, shouldUnsetVerifiedAt };
+}
 
 export async function getPlatformTrustStats() {
   try {
     const db = await getDb();
     const [barbersCount, distinctCities, bookingsCount, reviewStats] = await Promise.all([
-      db.collection("barbers").countDocuments({ verificationStatus: "verified" }),
-      db.collection("barbers").distinct("city", { verificationStatus: "verified" }),
+      db.collection("barbers").countDocuments({ verificationStatus: "verified", deletedAt: { $exists: false } }),
+      db.collection("barbers").distinct("city", { verificationStatus: "verified", deletedAt: { $exists: false } }),
       db.collection("bookings").countDocuments({ status: "completed" }),
       db.collection("reviews").aggregate([
-        { $match: { isDeleted: { $ne: true } } },
+        { $match: { deletedAt: { $exists: false } } },
         { $group: { _id: null, avgRating: { $avg: "$rating" }, totalReviews: { $sum: 1 } } },
       ]).toArray(),
     ]);

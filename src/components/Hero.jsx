@@ -19,7 +19,7 @@ const POPULAR_CITIES = [
 const POPULAR_SERVICES = [
   { slug: "haircut", name: "Haircut" },
   { slug: "beard-trim", name: "Beard Trim" },
-  { slug: "hair-color", name: "Hair Color" },
+  { slug: "hair-colour", name: "Hair Color" },
   { slug: "facial", name: "Facial & Cleanup" },
   { slug: "head-massage", name: "Head Massage" },
 ];

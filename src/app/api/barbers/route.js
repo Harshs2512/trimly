@@ -6,6 +6,7 @@ import { escapeRegex, parsePagination, safeInternalError, rejectCrossSiteRequest
 import { calculateBarberWaitingTime } from "@/lib/waitingTime";
 import { ensureIndexes } from "@/lib/indexes";
 import { calculateDistanceKm, resolveCityCoordinates, isValidCoordinate } from "@/lib/geo";
+import { applyBarberLocationAndSecurity } from "@/lib/barbers";
 
 function normalizeServices(services = []) {
   const names = new Set();
@@ -27,6 +28,7 @@ export async function GET(request) {
   try {
     const url = new URL(request.url);
     const service = url.searchParams.get("service")?.trim();
+    const city = url.searchParams.get("city")?.trim();
     const name = url.searchParams.get("name")?.trim();
     const search = url.searchParams.get("search")?.trim();
     const userId = url.searchParams.get("userId")?.trim();
@@ -49,6 +51,13 @@ export async function GET(request) {
     }
 
     if (service) query["services.name"] = { $regex: escapeRegex(service), $options: "i" };
+    if (city) {
+      const cityReg = { $regex: escapeRegex(city), $options: "i" };
+      query.$and = [
+        ...(query.$and || []),
+        { $or: [{ city: cityReg }, { address: cityReg }] },
+      ];
+    }
     if (name) query.shopName = { $regex: escapeRegex(name), $options: "i" };
     if (search) {
       const matcher = { $regex: escapeRegex(search), $options: "i" };
@@ -125,9 +134,15 @@ export async function POST(request) {
       return Response.json({ error: "Service names must be unique." }, { status: 400 });
     }
 
+    const { update: securedDoc } = await applyBarberLocationAndSecurity(db, {
+      update: { ...validation.data },
+      actorRole: session.user.role,
+      actorId: session.user.id,
+    });
+
     const now = new Date();
     const doc = {
-      ...validation.data,
+      ...securedDoc,
       userId: session.user.id,
       services,
       waitingTime: 0,
@@ -169,7 +184,12 @@ export async function PUT(request) {
     const existing = await db.collection("barbers").findOne({ userId: session.user.id, deletedAt: { $exists: false } });
     if (!existing) return Response.json({ error: "Barber profile not found" }, { status: 404 });
 
-    const update = { ...validation.data, updatedAt: new Date() };
+    const { update, shouldUnsetVerifiedAt, reverificationTriggered } = await applyBarberLocationAndSecurity(db, {
+      existing,
+      update: { ...validation.data, updatedAt: new Date() },
+      actorRole: session.user.role,
+      actorId: session.user.id,
+    });
     if (update.services) {
       try {
         update.services = normalizeServices(update.services);
@@ -178,8 +198,12 @@ export async function PUT(request) {
       }
     }
 
-    await db.collection("barbers").updateOne({ _id: existing._id }, { $set: update });
-    return Response.json({ ok: true });
+    const updateOp = { $set: update };
+    if (shouldUnsetVerifiedAt) {
+      updateOp.$unset = { verifiedAt: "" };
+    }
+    await db.collection("barbers").updateOne({ _id: existing._id }, updateOp);
+    return Response.json({ ok: true, reverificationTriggered });
   } catch (error) {
     return safeInternalError(error, "barber-update-self");
   }

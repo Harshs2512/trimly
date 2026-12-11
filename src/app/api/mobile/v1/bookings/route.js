@@ -300,7 +300,7 @@ export async function GET(request) {
         ];
       } else if (status === "past") {
         query.$or = [
-          { status: { $in: ["completed", "cancelled", "no-show"] } },
+          { status: { $in: ["completed", "cancelled", "declined", "expired", "no_show", "no-show"] } },
           { status: "confirmed", timeSlot: { $lt: nowISO } },
         ];
       } else {

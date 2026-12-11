@@ -1,6 +1,14 @@
+import crypto from "crypto";
 import { getDb } from "@/lib/mongodb";
 import { sendAppointmentReminders } from "@/lib/push";
 import { getRequestId, mobileError, mobileSuccess } from "@/lib/mobileResponse";
+
+function secretEquals(candidate, expected) {
+  if (!candidate || !expected || typeof candidate !== "string") return false;
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 export async function POST(request) {
   return handleJob(request);
@@ -15,12 +23,16 @@ async function handleJob(request) {
   try {
     const authHeader = request.headers.get("authorization") || "";
     const cronHeader = request.headers.get("x-cron-secret") || "";
-    const expectedSecret = process.env.CRON_SECRET || process.env.REMINDERS_JOB_SECRET || "development-cron-secret";
+    const querySecret = new URL(request.url).searchParams.get("secret") || "";
+    const configuredSecret = process.env.CRON_SECRET?.trim() || process.env.REMINDERS_JOB_SECRET?.trim() || "";
+    const expectedSecret = configuredSecret || (process.env.NODE_ENV !== "production" ? "development-cron-secret" : "");
 
+    const bearerSecret = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
     const isAuthorized =
-      authHeader === `Bearer ${expectedSecret}` ||
-      cronHeader === expectedSecret ||
-      new URL(request.url).searchParams.get("secret") === expectedSecret;
+      Boolean(expectedSecret) &&
+      (secretEquals(bearerSecret, expectedSecret) ||
+        secretEquals(cronHeader, expectedSecret) ||
+        secretEquals(querySecret, expectedSecret));
 
     if (!isAuthorized && process.env.NODE_ENV === "production") {
       return mobileError({

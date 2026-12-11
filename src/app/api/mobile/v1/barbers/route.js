@@ -7,6 +7,7 @@ import { getZonedParts, resolveBarberTimezone, timeToMinutes } from "@/lib/booki
 import { enforceMobileRateLimit } from "@/lib/rateLimit";
 import { getMobileSession } from "@/lib/mobileAuth";
 import { barberSchema } from "@/lib/validations";
+import { adaptIncomingBarberPayload, applyBarberLocationAndSecurity } from "@/lib/barbers";
 import {
   checkEtag,
   enforceAppVersion,
@@ -70,8 +71,14 @@ export async function GET(request) {
       deletedAt: { $exists: false },
     };
 
-    if (cursor && ObjectId.isValid(cursor)) {
-      query._id = { $lt: new ObjectId(cursor) };
+    let skipCount = 0;
+    if (cursor) {
+      if (cursor.startsWith("skip:")) {
+        const parsed = parseInt(cursor.slice(5), 10);
+        if (Number.isFinite(parsed) && parsed > 0) skipCount = parsed;
+      } else if (ObjectId.isValid(cursor) && sort === "_id") {
+        query._id = { $lt: new ObjectId(cursor) };
+      }
     }
 
     if (search) {
@@ -94,7 +101,10 @@ export async function GET(request) {
     }
 
     if (Number.isFinite(minRating)) {
-      query.rating = { $gte: minRating };
+      const ratingClause = {
+        $or: [{ averageRating: { $gte: minRating } }, { rating: { $gte: minRating } }],
+      };
+      query.$and = [...(query.$and || []), ratingClause];
     }
 
     if (Number.isFinite(maxPrice)) {
@@ -118,11 +128,11 @@ export async function GET(request) {
     let sortSpec = { _id: -1 };
     if (!isGeo) {
       if (sort === "rating") {
-        sortSpec = { rating: -1, _id: -1 };
+        sortSpec = { averageRating: -1, rating: -1, _id: -1 };
       } else if (sort === "waiting_time") {
         sortSpec = { waitingTime: 1, _id: -1 };
       } else if (sort === "name") {
-        sortSpec = { name: 1, _id: -1 };
+        sortSpec = { shopName: 1, name: 1, _id: -1 };
       }
     }
 
@@ -131,6 +141,7 @@ export async function GET(request) {
       .collection("barbers")
       .find(query)
       .sort(sortSpec)
+      .skip(skipCount)
       .limit(limit * 2) // Fetch a bit extra for post-filtering open-now
       .toArray();
 
@@ -164,7 +175,7 @@ export async function GET(request) {
 
     const hasMore = barbers.length > limit;
     const items = (hasMore ? barbers.slice(0, limit) : barbers).map(serializeBarber);
-    const nextCursor = hasMore && items.length > 0 ? items[items.length - 1].id : null;
+    const nextCursor = hasMore && items.length > 0 ? `skip:${skipCount + items.length}` : null;
 
     const responsePayload = {
       items,
@@ -233,16 +244,7 @@ export async function POST(request) {
       });
     }
 
-    // Adapt mobile payload: support bio as description, durationMinutes as duration
-    if (body.bio !== undefined && body.description === undefined) {
-      body.description = body.bio;
-    }
-    if (Array.isArray(body.services)) {
-      body.services = body.services.map((s) => ({
-        ...s,
-        duration: s.duration || s.durationMinutes || 30,
-      }));
-    }
+    body = adaptIncomingBarberPayload(body);
 
     const validation = barberSchema.safeParse(body);
     if (!validation.success) {
@@ -281,13 +283,20 @@ export async function POST(request) {
       });
     }
 
+    const { update: securedDoc } = await applyBarberLocationAndSecurity(db, {
+      update: { ...validation.data },
+      actorRole: auth.session.user.role,
+      actorId: auth.session.user.id,
+    });
+
     const now = new Date();
     const newBarber = {
-      ...validation.data,
+      ...securedDoc,
       userId: auth.session.user.id,
       services,
       waitingTime: 0,
       rating: 0,
+      averageRating: 0,
       reviewCount: 0,
       verificationStatus: "pending",
       createdAt: now,

@@ -45,7 +45,8 @@ export async function PUT(request, { params }) {
     else if (existing.userId === session.user.id) actor = "customer";
     if (!actor) return Response.json({ error: "Forbidden" }, { status: 403 });
 
-    const { status, cancelReason, timeSlot } = validation.data;
+    const { status: rawStatus, cancelReason, reason, timeSlot } = validation.data;
+    const status = rawStatus || (timeSlot ? "pending" : undefined);
     if (!canTransition(actor, existing.status, status)) {
       return Response.json({ error: `A ${actor} cannot change a booking from ${existing.status} to ${status}.` }, { status: 409 });
     }
@@ -65,6 +66,14 @@ export async function PUT(request, { params }) {
 
     if (actor === "customer" && status === "pending" && !timeSlot) {
       return Response.json({ error: "A new time slot is required when rescheduling." }, { status: 400 });
+    }
+    if (
+      actor === "customer" &&
+      status === "pending" &&
+      ["pending", "confirmed"].includes(existing.status) &&
+      scheduledStart <= now
+    ) {
+      return Response.json({ error: "An active appointment cannot be rescheduled after its scheduled start time." }, { status: 409 });
     }
     if (actor === "customer" && status === "pending") {
       if (barber.deletedAt || barber.verificationStatus !== "verified") {
@@ -124,7 +133,7 @@ export async function PUT(request, { params }) {
     }
 
     if (["cancelled", "declined"].includes(status)) {
-      updateFields.cancelReason = cancelReason || (status === "declined" ? "Declined by barber" : `Cancelled by ${actor}`);
+      updateFields.cancelReason = cancelReason || reason || (status === "declined" ? "Declined by barber" : `Cancelled by ${actor}`);
       unsetFields.reservationKeys = "";
     } else if (["completed", "no_show"].includes(status)) {
       unsetFields.reservationKeys = "";

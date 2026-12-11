@@ -36,6 +36,11 @@ test("Account Lifecycle, Privacy & Security Headers Suite", async (t) => {
     await db.collection("mobile_sessions").insertOne({ userId, tokenFamily: "fam-1" });
     await db.collection("devices").insertOne({ userId, deviceId: "dev-del-1" });
 
+    // Attempt delete without confirmPassword on passworded account -> fails
+    const missingPwRes = await deleteUserAccount(db, { userId, confirmPassword: null });
+    assert.equal(missingPwRes.ok, false);
+    assert.equal(missingPwRes.status, 401);
+
     // Attempt delete with wrong password -> fails
     const badPwRes = await deleteUserAccount(db, { userId, confirmPassword: "WrongPassword" });
     assert.equal(badPwRes.ok, false);

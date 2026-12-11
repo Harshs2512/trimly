@@ -17,7 +17,7 @@ test("Push Notification System & Devices Suite", async (t) => {
     });
 
     assert.equal(payload.notification.title, "New Appointment Request");
-    assert.equal(payload.notification.body, "Tap to view appointment details in Trimly.");
+    assert.equal(payload.notification.body, "Tap to view appointment details in Trimlly.");
     assert.equal(payload.data.type, "booking_created");
     assert.equal(payload.data.bookingId, "607f1f77bcf86cd799439011");
 
