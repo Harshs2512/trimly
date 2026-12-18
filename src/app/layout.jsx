@@ -68,12 +68,15 @@ export const metadata = {
       { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
     ],
   },
-  // Google Search Console verification — set NEXT_PUBLIC_GSC_VERIFICATION in your env
-  ...(process.env.NEXT_PUBLIC_GSC_VERIFICATION && {
-    verification: {
+  // Google Search Console & Bing Webmaster Tools verification
+  verification: {
+    ...(process.env.NEXT_PUBLIC_GSC_VERIFICATION && {
       google: process.env.NEXT_PUBLIC_GSC_VERIFICATION,
+    }),
+    other: {
+      "msvalidate.01": process.env.NEXT_PUBLIC_BING_VERIFICATION || "6B9135E0E46E0B1319D9DA703C2CD9DD",
     },
-  }),
+  },
 };
 
 export default function RootLayout({ children }) {
